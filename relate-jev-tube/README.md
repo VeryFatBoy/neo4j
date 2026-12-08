@@ -1,5 +1,7 @@
 # Relate, Jev and MCP: A Judgment Ledger for Agent Decisions
 
+[Relate, Jev, and MCP: A Judgment Ledger for Agent Decisions](https://dzone.com/articles/ai-agent-judgment-ledger)
+
 An agent walks the London Underground from Kennington to Euston one hop at a time. At each station it sees only its legal moves, Jev scores them and a margin gate decides who picks: the agent or a person. Every decision is written to a ledger in Relate, so you can ask afterward where the agent was unsure.
 
 This project has four parts:
