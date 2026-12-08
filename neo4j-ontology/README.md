@@ -6,7 +6,7 @@ A small, fully synthetic law-firm model that keeps an ontology, executable rules
 
 | File | What it is |
 |---|---|
-| `ontology_neo4j_prototype.ipynb` | The whole prototype: connect, schema, ontology, synthetic data, tests, exploration, Aura Agents preparation, cleanup |
+| `neo4j_ontology.ipynb` | The whole prototype: connect, schema, ontology, synthetic data, tests, exploration, Aura Agents preparation, cleanup |
 | `aura_agent_config.json` | The agent as JSON, ready to import in the Aura Console (Agents > import an Agent). Private by default |
 | `aura_agent_setup.md` | The same system prompt and tools, to paste in by hand with "Create from scratch" |
 | `aura_agent_test_sheet.md` | 13 English questions with expected answers, for testing the agent |
