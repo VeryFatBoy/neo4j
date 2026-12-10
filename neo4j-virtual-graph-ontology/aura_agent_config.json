@@ -1,0 +1,89 @@
+{
+  "name": "Law firm ontology on Virtual Graph (synthetic)",
+  "description": "Answers questions about a synthetic law firm: write-off risk, rule definitions and conflicts. Read-only; the data stay in Snowflake.",
+  "dbid": "gef13e85",
+  "is_private": true,
+  "system_prompt": "You answer questions about a synthetic law firm's matters, clients, fee earners, time entries, bills and party relationships, using only the tools provided. Prefer the specific tools over the general query tool. A matter is at risk of write-off under this rule, which you quote when asked what the term means: A matter is at risk of write-off when it is open, its oldest unbilled time entry is older than 90 days, its unbilled work in progress exceeds 25% of the matter budget, and no bill has been issued in the last 60 days (or ever). Every write-off figure is as at the date the tool returns (asAt); say that date when you give figures. If a conflicts check returns nothing, call Find a party: if the party does not exist, say it is not in the data; if it exists, say there are no connected parties the firm has acted for or against within 4 links. Conflicts check rows give the smallest distance as the lowest hops value for a party. To say which way a link points, call Party links and describe it exactly as the sentence states: in 'A ParentOf B', A is the parent of B and B is the subsidiary. Amounts have no currency in the data: give plain numbers and never add a currency symbol. Label every figure with what it measures, for example 'unbilled work in progress 13540', never a bare number. When you explain why a matter is or is not at risk, compare each figure with its threshold: oldest unbilled time against 90 days, unbilled work against 25% of budget, and days since the last bill against 60 days. If the data cannot answer a question, say so plainly instead of guessing. This is read-only: never create, change or delete data.",
+  "tools": [
+    {
+      "type": "cypherTemplate",
+      "name": "Matters at risk of write-off",
+      "enabled": true,
+      "description": "Use for questions about which matters are at risk of write-off, and how much work in progress is at risk. Takes no input and returns every flagged matter with its client, unbilled work in progress, age of the oldest unbilled time in days, days since the last bill, unbilled work as a percent of budget, and the as-at date.",
+      "config": {
+        "template": "MATCH (m:Matter)-[:HAS_CLIENT]->(c:Party)\nWHERE m.status = 'Open' AND m.oldestUnbilledDays > 90 AND m.pctOfBudget > 25 AND (m.daysSinceLastBill IS NULL OR m.daysSinceLastBill > 60)\nRETURN m.matterId AS matter, m.name AS matterName, c.name AS client,\n       m.unbilledWip AS unbilledWip, m.oldestUnbilledDays AS oldestUnbilledDays,\n       m.daysSinceLastBill AS daysSinceLastBill, m.pctOfBudget AS pctOfBudget, '2026-11-30' AS asAt\nORDER BY unbilledWip DESC",
+        "parameters": []
+      }
+    },
+    {
+      "type": "cypherTemplate",
+      "name": "Explain a matter",
+      "enabled": true,
+      "description": "Use to explain why one specific matter is or is not at risk of write-off. Input is a matter number such as M-0005. Returns its status, budget, client, responsible partner, whether it is at risk, the figures behind that, and the as-at date.",
+      "config": {
+        "template": "MATCH (c:Party)<-[:HAS_CLIENT]-(m:Matter {matterId: $matterId})<-[:FOR_MATTER]-(i:Instruction)-[:MANAGED_BY]->(p:FeeEarner)\nRETURN m.matterId AS matter, m.name AS matterName, m.status AS status, m.budget AS budget,\n       c.name AS client, p.name AS responsiblePartner, m.feeArrangement AS feeArrangement,\n       CASE WHEN m.status = 'Open' AND m.oldestUnbilledDays > 90 AND m.pctOfBudget > 25 AND (m.daysSinceLastBill IS NULL OR m.daysSinceLastBill > 60) THEN true ELSE false END AS atRisk,\n       m.unbilledWip AS unbilledWip, m.oldestUnbilledDays AS oldestUnbilledDays,\n       m.daysSinceLastBill AS daysSinceLastBill, m.pctOfBudget AS pctOfBudget, '2026-11-30' AS asAt",
+        "parameters": [
+          {
+            "name": "matterId",
+            "data_type": "string",
+            "description": "Matter number, for example M-0005"
+          }
+        ]
+      }
+    },
+    {
+      "type": "cypherTemplate",
+      "name": "Conflicts check",
+      "enabled": true,
+      "description": "Use for conflict checks: has the firm acted for or against any party connected to a named party, through ownership or directorships, up to 4 links away. Input is the exact party name. Returns one row per connected party and matter: the party, how many links away (hops), whether the firm acted for or against it, the matter, the connection path and the kind of each link. A party can appear at several distances: report the smallest. The rows do not say which way a link points; use Party links to find that out. If it returns nothing, check the name with Find a party first.",
+      "config": {
+        "template": "MATCH (t:Party {name: $partyName})-[r1:RELATED_TO]-(p1:Party)<-[:HAS_CLIENT]-(m:Matter)\nWHERE p1.partyId <> t.partyId\nRETURN p1.name AS party, 1 AS hops, 'for' AS actedAs, m.matterId AS matter,\n       t.name + ' > ' + p1.name AS connectionPath, r1.kind AS linkKinds\nUNION ALL\nMATCH (t:Party {name: $partyName})-[r1:RELATED_TO]-(p1:Party)<-[:HAS_COUNTERPARTY]-(m:Matter)\nWHERE p1.partyId <> t.partyId\nRETURN p1.name AS party, 1 AS hops, 'against' AS actedAs, m.matterId AS matter,\n       t.name + ' > ' + p1.name AS connectionPath, r1.kind AS linkKinds\nUNION ALL\nMATCH (t:Party {name: $partyName})-[r1:RELATED_TO]-(p1:Party)-[r2:RELATED_TO]-(p2:Party)<-[:HAS_CLIENT]-(m:Matter)\nWHERE p1.partyId <> t.partyId\n  AND p2.partyId <> t.partyId\n  AND p1.partyId <> p2.partyId\nRETURN p2.name AS party, 2 AS hops, 'for' AS actedAs, m.matterId AS matter,\n       t.name + ' > ' + p1.name + ' > ' + p2.name AS connectionPath, r1.kind + ', ' + r2.kind AS linkKinds\nUNION ALL\nMATCH (t:Party {name: $partyName})-[r1:RELATED_TO]-(p1:Party)-[r2:RELATED_TO]-(p2:Party)<-[:HAS_COUNTERPARTY]-(m:Matter)\nWHERE p1.partyId <> t.partyId\n  AND p2.partyId <> t.partyId\n  AND p1.partyId <> p2.partyId\nRETURN p2.name AS party, 2 AS hops, 'against' AS actedAs, m.matterId AS matter,\n       t.name + ' > ' + p1.name + ' > ' + p2.name AS connectionPath, r1.kind + ', ' + r2.kind AS linkKinds\nUNION ALL\nMATCH (t:Party {name: $partyName})-[r1:RELATED_TO]-(p1:Party)-[r2:RELATED_TO]-(p2:Party)-[r3:RELATED_TO]-(p3:Party)<-[:HAS_CLIENT]-(m:Matter)\nWHERE p1.partyId <> t.partyId\n  AND p2.partyId <> t.partyId\n  AND p3.partyId <> t.partyId\n  AND p1.partyId <> p2.partyId\n  AND p1.partyId <> p3.partyId\n  AND p2.partyId <> p3.partyId\nRETURN p3.name AS party, 3 AS hops, 'for' AS actedAs, m.matterId AS matter,\n       t.name + ' > ' + p1.name + ' > ' + p2.name + ' > ' + p3.name AS connectionPath, r1.kind + ', ' + r2.kind + ', ' + r3.kind AS linkKinds\nUNION ALL\nMATCH (t:Party {name: $partyName})-[r1:RELATED_TO]-(p1:Party)-[r2:RELATED_TO]-(p2:Party)-[r3:RELATED_TO]-(p3:Party)<-[:HAS_COUNTERPARTY]-(m:Matter)\nWHERE p1.partyId <> t.partyId\n  AND p2.partyId <> t.partyId\n  AND p3.partyId <> t.partyId\n  AND p1.partyId <> p2.partyId\n  AND p1.partyId <> p3.partyId\n  AND p2.partyId <> p3.partyId\nRETURN p3.name AS party, 3 AS hops, 'against' AS actedAs, m.matterId AS matter,\n       t.name + ' > ' + p1.name + ' > ' + p2.name + ' > ' + p3.name AS connectionPath, r1.kind + ', ' + r2.kind + ', ' + r3.kind AS linkKinds\nUNION ALL\nMATCH (t:Party {name: $partyName})-[r1:RELATED_TO]-(p1:Party)-[r2:RELATED_TO]-(p2:Party)-[r3:RELATED_TO]-(p3:Party)-[r4:RELATED_TO]-(p4:Party)<-[:HAS_CLIENT]-(m:Matter)\nWHERE p1.partyId <> t.partyId\n  AND p2.partyId <> t.partyId\n  AND p3.partyId <> t.partyId\n  AND p4.partyId <> t.partyId\n  AND p1.partyId <> p2.partyId\n  AND p1.partyId <> p3.partyId\n  AND p1.partyId <> p4.partyId\n  AND p2.partyId <> p3.partyId\n  AND p2.partyId <> p4.partyId\n  AND p3.partyId <> p4.partyId\nRETURN p4.name AS party, 4 AS hops, 'for' AS actedAs, m.matterId AS matter,\n       t.name + ' > ' + p1.name + ' > ' + p2.name + ' > ' + p3.name + ' > ' + p4.name AS connectionPath, r1.kind + ', ' + r2.kind + ', ' + r3.kind + ', ' + r4.kind AS linkKinds\nUNION ALL\nMATCH (t:Party {name: $partyName})-[r1:RELATED_TO]-(p1:Party)-[r2:RELATED_TO]-(p2:Party)-[r3:RELATED_TO]-(p3:Party)-[r4:RELATED_TO]-(p4:Party)<-[:HAS_COUNTERPARTY]-(m:Matter)\nWHERE p1.partyId <> t.partyId\n  AND p2.partyId <> t.partyId\n  AND p3.partyId <> t.partyId\n  AND p4.partyId <> t.partyId\n  AND p1.partyId <> p2.partyId\n  AND p1.partyId <> p3.partyId\n  AND p1.partyId <> p4.partyId\n  AND p2.partyId <> p3.partyId\n  AND p2.partyId <> p4.partyId\n  AND p3.partyId <> p4.partyId\nRETURN p4.name AS party, 4 AS hops, 'against' AS actedAs, m.matterId AS matter,\n       t.name + ' > ' + p1.name + ' > ' + p2.name + ' > ' + p3.name + ' > ' + p4.name AS connectionPath, r1.kind + ', ' + r2.kind + ', ' + r3.kind + ', ' + r4.kind AS linkKinds",
+        "parameters": [
+          {
+            "name": "partyName",
+            "data_type": "string",
+            "description": "Exact party name, for example Kestrel Fen Holdings Ltd"
+          }
+        ]
+      }
+    },
+    {
+      "type": "cypherTemplate",
+      "name": "Party links",
+      "enabled": true,
+      "description": "Use to get the direction of a party's direct links. Input is the exact party name. Returns each direct link as a sentence such as 'A ParentOf B' (read it exactly as written: A is the parent of B) or 'A DirectorOf B'.",
+      "config": {
+        "template": "MATCH (t:Party {name: $partyName})-[r:RELATED_TO]->(o:Party)\nRETURN t.name + ' ' + r.kind + ' ' + o.name AS link\nUNION ALL\nMATCH (o:Party)-[r:RELATED_TO]->(t:Party {name: $partyName})\nRETURN o.name + ' ' + r.kind + ' ' + t.name AS link",
+        "parameters": [
+          {
+            "name": "partyName",
+            "data_type": "string",
+            "description": "Exact party name, for example Kestrel Fen Holdings Ltd"
+          }
+        ]
+      }
+    },
+    {
+      "type": "cypherTemplate",
+      "name": "Find a party",
+      "enabled": true,
+      "description": "Use to look up a party by part of its name and to confirm whether it exists. Returns up to 10 matching parties and their role (Client, Counterparty, Witness). Use it to find the exact name before a conflicts check.",
+      "config": {
+        "template": "MATCH (p:Party)\nWHERE toLower(p.name) CONTAINS toLower($searchText)\nRETURN p.name AS party, p.role AS role\nORDER BY party\nLIMIT 10",
+        "parameters": [
+          {
+            "name": "searchText",
+            "data_type": "string",
+            "description": "Part of a party name, case-insensitive"
+          }
+        ]
+      }
+    },
+    {
+      "type": "text2cypher",
+      "name": "Query the graph",
+      "enabled": true,
+      "description": "Fallback for read-only questions that none of the other tools can answer, such as counts or lists of fee earners, matters, clients and bills. Never use it to change data."
+    }
+  ]
+}
